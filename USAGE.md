@@ -69,12 +69,14 @@ Orac supports registering custom LLM providers programmatically, allowing you to
 #### Understanding Providers
 
 Orac includes built-in support for several providers:
-- `Provider.OPENAI` - OpenAI's API
-- `Provider.GOOGLE` - Google's Gemini API
-- `Provider.ANTHROPIC` - Anthropic's Claude API
-- `Provider.OPENROUTER` - OpenRouter's unified API
-- `Provider.AZURE` - Azure OpenAI Service
-- `Provider.ZAI` - Z.ai API
+- `Provider.OPENAI` - OpenAI's API (`OPENAI_API_KEY`)
+- `Provider.GOOGLE` - Google's Gemini API (`GOOGLE_API_KEY`)
+- `Provider.ANTHROPIC` - Anthropic's Claude API (`ANTHROPIC_API_KEY`)
+- `Provider.OPENROUTER` - OpenRouter's unified API (`OPENROUTER_API_KEY`)
+- `Provider.AZURE` - Azure OpenAI Service (`AZURE_OPENAI_KEY`, `AZURE_OPENAI_BASE`)
+- `Provider.ZAI` - Z.AI API (`ZAI_API_KEY`)
+- `Provider.DEEPSEEK` - DeepSeek API (`DEEPSEEK_API_KEY`)
+- `Provider.CLI` - Local CLI proxy (`CLI_API_KEY`)
 - `Provider.CUSTOM` - For custom/self-hosted endpoints
 
 Each provider has default base URLs and environment variable names. You can override these when registering.
@@ -236,8 +238,10 @@ prompt: "What is 2+2?"
 prompt = Prompt("test", prompts_dir=str(prompts_dir), client=client)
 # Will use the default provider unless overridden
 
+from unittest.mock import patch
+
 # Override provider at runtime
-with orac.patch('orac.client.Client.chat', return_value="4"):
+with patch('orac.client.Client.chat', return_value="4"):
     result = prompt.completion(provider=Provider.GOOGLE)
     print(f"Result from Google: {result}")
 ```
@@ -439,8 +443,10 @@ parameters:
     default: France
 """)
 
+from unittest.mock import patch
+
 # Mock the API call for demonstration purposes
-with orac.patch('orac.client.Client.chat', return_value="Tokyo"):
+with patch('orac.client.Client.chat', return_value="Tokyo"):
     capital_prompt = Prompt("capital", prompts_dir=str(prompts_dir))
     
     # Execute the prompt with a specific country
@@ -478,8 +484,10 @@ response_mime_type: application/json
 
 mock_json_response = '{"title": "Cookies", "ingredients": ["flour", "sugar"]}'
 
+from unittest.mock import patch
+
 # Mock the API call to return JSON
-with orac.patch('orac.client.Client.chat', return_value=mock_json_response):
+with patch('orac.client.Client.chat', return_value=mock_json_response):
     recipe_prompt = Prompt("recipe", prompts_dir=str(prompts_dir))
     
     # Execute and parse as JSON
@@ -518,8 +526,10 @@ response_mime_type: application/json
 
 mock_json_response = '{"title": "Tacos", "steps": 3}'
 
+from unittest.mock import patch
+
 # Mock the API call to return JSON
-with orac.patch('orac.client.Client.chat', return_value=mock_json_response):
+with patch('orac.client.Client.chat', return_value=mock_json_response):
     recipe_prompt = Prompt("recipe", prompts_dir=str(prompts_dir))
     
     # Use callable interface
@@ -895,8 +905,10 @@ parameters:
 conversation: true
 """)
 
+from unittest.mock import patch
+
 # Mock the API call to simulate a conversation
-with orac.patch('orac.client.Client.chat', side_effect=["Hello Alice", "Your name is Alice"]):
+with patch('orac.client.Client.chat', side_effect=["Hello Alice", "Your name is Alice"]):
     # Initialize in conversation mode
     chat_prompt = Prompt("chat", prompts_dir=str(prompts_dir), use_conversation=True)
     
@@ -1015,3 +1027,165 @@ provider: custom
 base_url: http://localhost:8000/v1/
 api_key: test-key
 ```
+
+---
+
+### Autonomous Agents: Events, Compaction, Pinning, and Multi-Turn Dialogue
+
+`Agent` runs a ReAct loop driven by an `AgentSpec` loaded from YAML. It supports structured event callbacks, automatic history compaction, observation pinning, multi-turn follow-ups via `continue_with()`, and invoking other agents as tools (`agent:<name>`).
+
+#### Running an Agent with Structured Events
+
+Pass an `event_callback` to receive `AgentEvent` objects (`iteration_start`, `model_action`, `tool_start`, `tool_finish`, `invalid_action`, `finish`, `max_iterations`):
+
+```python
+import orac
+from orac.agent import Agent, AgentEvent, load_agent_spec
+from orac.config import Provider
+from orac.registry import ToolRegistry
+
+client = orac.init(default_provider=Provider.GOOGLE)
+registry = ToolRegistry()
+spec = load_agent_spec("research_agent")
+
+def on_event(event: AgentEvent) -> None:
+    print(f"[{event.type}] iter={event.iteration} {event.payload}")
+
+agent = Agent(
+    agent_spec=spec,
+    tool_registry=registry,
+    provider_registry=client.get_provider_registry(),
+    provider=Provider.GOOGLE,
+    event_callback=on_event,
+)
+
+answer = agent.run(topic="quantum computing")
+
+# Continue the same agent dialogue with a follow-up user turn
+follow_up = agent.continue_with("Focus specifically on error correction.")
+```
+
+#### History Compaction and Message Pinning
+
+Before each iteration, `Agent` calls `maybe_compact()` from `orac.compaction`. Compaction triggers when either:
+- `len(message_history) > compact_after_messages` (default `12`), or
+- idle time since the last message exceeds `compact_time_gap_seconds` (default `300`) and there are more than `compact_keep_recent + 1` messages.
+
+Older unpinned messages are summarized into a `[CONVERSATION SUMMARY]` message while preserving the most recent `compact_keep_recent` messages (default `4`). If an agent action JSON includes `"pin": true`, the resulting observation is marked pinned and preserved verbatim across compactions.
+
+Configure compaction and reasoning options in agent YAML:
+
+```yaml
+name: deep_researcher
+description: Long-running research agent
+model_name: gemini-2.5-pro
+thinking: true
+reasoning_effort: high
+max_iterations: 20
+compact_after_messages: 12
+compact_keep_recent: 4
+summarization_model: gemini-2.5-flash-lite
+compact_time_gap_seconds: 300
+tools:
+  - "tool:web_research"
+  - "agent:fact_checker"
+  - "tool:finish"
+```
+
+---
+
+### CLI Reference
+
+Orac uses a `orac <resource> <action> [args] [flags]` command structure.
+
+#### Global Flags
+- `--verbose`, `-v`: Enable verbose console logging
+- `--quiet`, `-q`: Suppress progress output
+- `--provider <provider>`: Override LLM provider (`openai`, `google`, `anthropic`, `azure`, `openrouter`, `z.ai`, `deepseek`, `cli`, `custom`)
+- `--api-key <key>`: Override API key
+- `--model-name <model>`: Override model name
+- `--output <file>`, `-o`: Write output to file
+
+#### Core Commands
+```bash
+# Prompts
+orac prompt run <name> [--<param> <value> ...] [--file <path>] [--file-url <url>] \
+    [--json-output] [--response-schema <file>] [--base-url <url>] \
+    [--generation-config '<json>'] [--conversation-id <id>] [--reset-conversation] [--no-save]
+orac prompt list | show <name> | validate <name>
+
+# Flows
+orac flow run <name> [--<input> <value> ...] [--dry-run] [--json-output]
+orac flow list | show <name> | graph <name> | test <name>
+
+# Skills
+orac skill run <name> [--<input> <value> ...] [--json-output]
+orac skill list | show <name> | validate <name>
+
+# Agents & Teams
+orac agent run <name> [--<input> <value> ...]
+orac agent list | show <name>
+orac team run <name> [--<input> <value> ...]
+orac team list | show <name>
+
+# Chat
+orac chat send "<message>" [--conversation-id <id>] [--reset-conversation] [--no-save] [--base-url <url>] [--generation-config '<json>']
+orac chat interactive [--conversation-id <id>] [--prompt-name <name>]
+orac chat list | show <conversation_id> | delete <conversation_id>
+
+# AI Resource Creation
+orac create <prompt|flow|agent|skill> "<description>" [--name <name>] [--project] [--dry-run]
+
+# HTTP API & Web UI Server
+orac server [--host 0.0.0.0] [--port 8000] [--reload]
+
+# Configuration & Authentication
+orac config init [--project]
+orac config show [--resolved]
+orac config set <provider|model|api_key_env|base_url> <value> [--project]
+orac auth init [--default-provider <provider>] [--non-interactive]
+orac auth login <provider> [--allow-env | --api-key <key> | --api-key-env <var>] [--base-url <url>] [--model-name <model>]
+orac auth status
+orac auth consent show | grant <provider> | revoke <provider>
+
+# Discovery
+orac list
+orac search <keyword>
+```
+
+#### Shortcuts
+- `orac run <prompt>` / `orac r <prompt>` → `orac prompt run <prompt>`
+- `orac flow <name>` / `orac f <name>` → `orac flow run <name>`
+- `orac ask "<msg>"` / `orac c "<msg>"` → `orac chat send "<msg>"`
+- `orac interactive` / `orac i` → `orac chat interactive`
+
+---
+
+### Environment Variables and Layered Configuration
+
+Configuration resolves in this precedence order (highest to lowest):
+1. Runtime arguments (CLI flags or Python kwargs)
+2. Resource YAML (`prompt.yaml`, `agent.yaml`, `flow.yaml`)
+3. Project config (`./.orac/config.yaml`)
+4. User config (`~/.config/orac/config.yaml`)
+5. Provider / package defaults
+
+Resource directories are searched in order: `./.orac/<type>/` → `~/.config/orac/<type>/` → package `orac/<type>/`.
+
+| Variable | Description | Default |
+|---|---|---|
+| `OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_OPENAI_KEY`, `ZAI_API_KEY`, `DEEPSEEK_API_KEY`, `CLI_API_KEY` | Provider API keys | — |
+| `AZURE_OPENAI_BASE` | Azure OpenAI endpoint URL | `""` |
+| `ORAC_DEFAULT_MODEL_NAME` | Fallback model name | `gemini-3-flash-preview` |
+| `ORAC_DEFAULT_PROMPTS_DIR` | Package-level prompts directory | `orac/prompts` |
+| `ORAC_DEFAULT_FLOWS_DIR` | Package-level flows directory | `orac/flows` |
+| `ORAC_DEFAULT_SKILLS_DIR` | Package-level skills directory | `orac/skills` |
+| `ORAC_DEFAULT_AGENTS_DIR` | Package-level agents directory | `orac/agents` |
+| `ORAC_DEFAULT_TEAMS_DIR` | Package-level teams directory | `orac/teams` |
+| `ORAC_DEFAULT_CONFIG_FILE` | Base YAML config file | `orac/config.yaml` |
+| `ORAC_LOG_FILE` | Log output path | `<project_root>/llm.log` |
+| `ORAC_DOWNLOAD_DIR` | Cache directory for remote file URLs | System temp dir (`orac_dl_*`) |
+| `ORAC_CONVERSATION_DB` | SQLite conversation database path | `~/.orac/conversations.db` |
+| `ORAC_DEFAULT_CONVERSATION_MODE` | Enable conversation mode by default (`true`/`1`/`yes`) | `false` |
+| `ORAC_MAX_CONVERSATION_HISTORY` | Max messages kept in conversation history | `20` |
+| `ORAC_DISABLE_DOTENV` | Set to any non-empty value to skip auto-loading `.env` in CLI | unset |

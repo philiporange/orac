@@ -10,12 +10,12 @@
 
 * **Prompt-as-config**: Define entire LLM tasks in YAML, including prompt text, parameters, default values, model settings, and file attachments.
 * **Flow orchestration**: Chain multiple prompts together with data flow and dependency management. Perfect for complex multi-step AI workflows.
-* **Autonomous agents**: ReAct-style agents that can reason and use tools to accomplish complex goals.
+* **Autonomous agents**: ReAct-style agents that reason, use tools (including other agents), compact long histories with message pinning, emit structured events, and support multi-turn dialogues.
 * **Collaborative teams**: Multi-agent teams with leader orchestration for complex collaborative tasks.
 * **Skills system**: Executable Python skills with YAML specifications for custom functionality.
-* **Tool registry**: Unified interface for discovering and using prompts, flows, and skills as agent tools.
+* **Tool registry**: Unified interface for discovering and using prompts, flows, skills, and agents as agent tools.
 * **HTTP API & Web UI**: Full REST API with Swagger docs and a modern web frontend for browser-based access.
-* **Hierarchical configuration**: Three-layer config system (base → prompt → runtime) with deep merging for flexible overrides.
+* **Layered configuration**: Five-layer config system (provider defaults → user `~/.config/orac/config.yaml` → project `.orac/config.yaml` → resource YAML → runtime overrides) with deep merging and layered resource discovery.
 * **Templated inputs**: Use `${variable}` placeholders in prompt and system prompt fields.
 * **File support**: Attach local or remote files (e.g., images, documents) via `files:` or `file_urls:` in YAML or CLI flags.
 * **Conversation mode**: Automatic context preservation with SQLite-based history. Enable with `conversation: true` in YAML for seamless multi-turn interactions.
@@ -133,7 +133,7 @@ orac agent show research_agent          # Show agent details
 ```bash
 # Execute a team
 orac team run research_team --topic "AI ethics" --depth comprehensive
-orac team run dev_team --requirement "REST API for users" --language python
+orac team run culinary_journey_team --region "Mediterranean"
 
 # Discover and explore teams
 orac team list                          # List all teams
@@ -156,11 +156,20 @@ orac chat show work                     # Show conversation history
 orac chat delete work                   # Delete conversation
 ```
 
+#### **Create** - AI-assisted resource scaffolding
+```bash
+# Generate new YAML specs (prompts, flows, agents, skills) using the CLI provider
+orac create prompt "Summarize technical documents"
+orac create flow "Search, summarize, and report on a topic" --name research_pipeline
+orac create agent "Code review assistant" --project
+orac create skill "Validate JSON schemas" --dry-run
+```
+
 #### **Server** - HTTP API and Web UI
 ```bash
 # Start the server
-orac server                             # Start on default port 8000
-orac server --port 8080                 # Start on custom port
+orac server                             # Start on 0.0.0.0:8000
+orac server --host 127.0.0.1 --port 8080 # Custom host and port
 orac server --reload                    # Development mode with auto-reload
 
 # Access points when server is running:
@@ -169,23 +178,30 @@ orac server --reload                    # Development mode with auto-reload
 # - Swagger docs: http://localhost:8000/docs
 ```
 
-#### **Configuration** - System management
+#### **Configuration & Authentication** - System management
 ```bash
 # Configuration
+orac config init                        # Initialize user config (~/.config/orac/config.yaml)
+orac config init --project              # Initialize project config (.orac/config.yaml)
 orac config show                        # Show current configuration
+orac config show --resolved             # Show fully merged configuration
 orac config set provider google         # Set default provider
-orac config set model gemini-2.0-flash  # Set default model
+orac config set model gemini-3-flash-preview --project
 
-# Authentication
-orac auth login google                  # Set up Google API key
-orac auth status                        # Show auth status
+# Authentication & consent
+orac auth init                          # Interactive authentication setup wizard
+orac auth login google --allow-env      # Configure Google provider using GOOGLE_API_KEY
+orac auth status                        # Show authentication and provider status
+orac auth consent show                  # View environment-variable consent status
+orac auth consent grant openai          # Grant consent for OPENAI_API_KEY
+orac auth consent revoke google         # Revoke consent for GOOGLE_API_KEY
 ```
 
 #### **Global Discovery**
 ```bash
 # Discover everything
-orac list                              # List all prompts and flows
-orac search "image"                    # Search by keyword
+orac list                              # List all prompts, flows, skills, agents, and teams
+orac search "image"                    # Search prompts and flows by keyword
 orac --help                            # Show all available commands
 ```
 
@@ -241,14 +257,17 @@ Orac supports configuration through environment variables. You can either set th
 
 **Orac defaults to OpenRouter** but supports multiple providers. You can specify which LLM provider to use via CLI flag, YAML configuration, or it defaults to OpenRouter:
 
-| Provider      | CLI Flag     | API Key Environment Variable | Default Base URL                           |
-| ------------- | ------------ | --------------------------- | ------------------------------------------ |
-| Google Gemini | `google`     | `GOOGLE_API_KEY`            | `https://generativelanguage.googleapis.com/v1beta/openai/` |
-| OpenAI        | `openai`            | `OPENAI_API_KEY`            | `https://api.openai.com/v1/`               |
-| Anthropic     | `anthropic`         | `ANTHROPIC_API_KEY`         | `https://api.anthropic.com/v1/`            |
-| Azure OpenAI  | `azure`             | `AZURE_OPENAI_KEY`          | `${AZURE_OPENAI_BASE}` (user-set)         |
-| OpenRouter    | `openrouter`        | `OPENROUTER_API_KEY`        | `https://openrouter.ai/api/v1/`            |
-| Custom        | `custom`            | *user picks*                | *user sets via *`--base-url`              |
+| Provider      | CLI Flag     | API Key Environment Variable | Default Base URL                                         |
+| ------------- | ------------ | ---------------------------- | -------------------------------------------------------- |
+| Google Gemini | `google`     | `GOOGLE_API_KEY`             | `https://generativelanguage.googleapis.com/v1beta/openai/` |
+| OpenAI        | `openai`     | `OPENAI_API_KEY`             | `https://api.openai.com/v1/`                             |
+| Anthropic     | `anthropic`  | `ANTHROPIC_API_KEY`          | `https://api.anthropic.com/v1/`                          |
+| Azure OpenAI  | `azure`      | `AZURE_OPENAI_KEY`           | `${AZURE_OPENAI_BASE}` (user-set)                        |
+| OpenRouter    | `openrouter` | `OPENROUTER_API_KEY`         | `https://openrouter.ai/api/v1/`                          |
+| Z.AI          | `z.ai`       | `ZAI_API_KEY`                | `https://api.z.ai/api/coding/paas/v4`                    |
+| DeepSeek      | `deepseek`   | `DEEPSEEK_API_KEY`           | `https://api.deepseek.com/v1/`                           |
+| CLI Proxy     | `cli`        | `CLI_API_KEY`                | `http://10.0.0.10:8317/v1/`                              |
+| Custom        | `custom`     | *user picks*                 | *user sets via* `--base-url`                             |
 
 **Examples:**
 ```bash
@@ -597,15 +616,20 @@ orac server --reload           # Auto-reload for development
 | `/api/flows/{name}` | GET | Get flow details |
 | `/api/flows/{name}/run` | POST | Run a flow |
 | `/api/skills` | GET | List all skills |
+| `/api/skills/{name}` | GET | Get skill details |
 | `/api/skills/{name}/run` | POST | Run a skill |
 | `/api/agents` | GET | List all agents |
+| `/api/agents/{name}` | GET | Get agent details |
 | `/api/agents/{name}/run` | POST | Run an agent |
 | `/api/teams` | GET | List all teams |
 | `/api/teams/{name}/run` | POST | Run a team |
 | `/api/chat` | POST | Send chat message |
 | `/api/conversations` | GET | List conversations |
+| `/api/conversations/{conv_id}` | GET | Get conversation history |
+| `/api/conversations/{conv_id}` | DELETE | Delete a conversation |
 | `/api/config` | GET | Get configuration |
 | `/api/providers` | GET | List available providers |
+| `/api/create` | POST | Create a new resource with AI |
 
 ### Example API Usage
 
@@ -753,7 +777,8 @@ tools:
   - "prompt:capital"
   - "prompt:recipe"
   - "flow:research_assistant"
-  - "skill:calculator"
+  - "tool:calculator"
+  - "agent:fact_checker"
   - "tool:finish"
 provider: openai              # Optional: specify LLM provider
 base_url: https://api.openai.com/v1/  # Optional: custom API endpoint
@@ -762,7 +787,13 @@ model_name: gemini-2.5-pro
 generation_config:
   temperature: 0.7
   response_mime_type: application/json
-max_iterations: 10
+thinking: false               # Optional: enable/disable extended thinking
+reasoning_effort: medium      # Optional: low, medium, high
+max_iterations: 15
+compact_after_messages: 12    # Optional: trigger history compaction after N messages
+compact_keep_recent: 4        # Optional: recent messages kept verbatim
+summarization_model: gemini-2.5-flash-lite  # Optional: model for history summary
+compact_time_gap_seconds: 300 # Optional: idle gap trigger (seconds)
 system_prompt: |
   You are a research agent tasked with exploring the topic: ${topic}
 
@@ -800,8 +831,9 @@ All commands support these global flags:
 #### Prompt Commands
 * `--json-output`: Format response as JSON
 * `--response-schema FILE`: Validate against JSON schema
-* `--file FILE`: Attach local file
-* `--file-url URL`: Attach remote file
+* `--file FILE`: Attach local file (repeatable)
+* `--file-url URL`: Attach remote file (repeatable)
+* `--base-url URL`: Override API base URL
 * `--generation-config JSON`: Override generation settings
 * `--conversation-id ID`: Use specific conversation
 * `--reset-conversation`: Reset conversation before sending
@@ -814,13 +846,26 @@ All commands support these global flags:
 #### Skill Commands
 * `--json-output`: Format output as JSON
 
-#### Agent Commands
-* Dynamic flags based on agent inputs
+#### Agent & Team Commands
+* Dynamic flags generated from the agent or team `inputs` specification
 
 #### Chat Commands
 * `--conversation-id ID`: Use specific conversation
 * `--reset-conversation`: Reset conversation before sending
 * `--no-save`: Don't save message to conversation history
+* `--base-url URL`: Override API base URL
+* `--generation-config JSON`: Override generation settings
+* `--prompt-name NAME`: Prompt to use in `chat interactive` (default: `chat`)
+
+#### Create Commands
+* `--name NAME`: Explicit resource name (auto-generated if omitted)
+* `--project`: Save to project `.orac/` instead of `~/.config/orac/`
+* `--dry-run`: Preview generated YAML without writing to disk
+
+#### Server Commands
+* `--host HOST`: Host to bind to (default: `0.0.0.0`)
+* `--port PORT`, `-p`: Port to bind to (default: `8000`)
+* `--reload`: Enable auto-reload for development
 
 ---
 
@@ -861,41 +906,50 @@ tail -f llm.log
 
 ```
 orac/
-├── __init__.py              # Package initialization
+├── __init__.py              # Package initialization and top-level API
 ├── _meta.py                 # Project metadata
-├── agent.py                 # Agent execution engine
+├── agent.py                 # ReAct agent engine and structured events
 ├── api.py                   # HTTP API server (FastAPI)
+├── auth.py                  # Authentication and consent management
 ├── chat.py                  # Interactive chat interface
 ├── cli/                     # CLI implementation
 │   ├── __init__.py
 │   ├── agent.py            # Agent commands
+│   ├── base.py             # Shared resource command base
 │   ├── chat.py             # Chat commands
 │   ├── create.py           # AI-powered resource creation
+│   ├── errors.py           # CLI error formatting and suggestions
 │   ├── flow.py             # Flow commands
 │   ├── main.py             # Main CLI entry point
 │   ├── management.py       # Config/auth commands
+│   ├── parsing.py          # Dynamic parameter parsing and validation
 │   ├── prompt.py           # Prompt commands
 │   ├── server.py           # HTTP server commands
 │   ├── skill.py            # Skill commands
+│   ├── team.py             # Team commands
 │   └── utils.py            # CLI utilities
 ├── cli_progress.py         # CLI progress reporting
-├── client.py               # LLM API client
-├── config.py               # Configuration management
+├── client.py               # High-level multi-provider LLM client
+├── compaction.py           # Agent conversation history compaction
+├── config.py               # Layered configuration and resource discovery
 ├── config.yaml             # Default configuration
-├── conversation_db.py      # Conversation storage
-├── flow.py                 # Flow engine
+├── conversation_db.py      # SQLite conversation storage
+├── flow.py                 # DAG flow engine
 ├── logger.py               # Logging configuration
-├── prompt.py               # Core Prompt class
+├── openai_client.py        # Low-level OpenAI-compatible client and pricing
 ├── progress.py             # Progress tracking infrastructure
-├── registry.py             # Tool registry for agents
+├── prompt.py               # Core Prompt class
+├── providers.py            # Provider registry
+├── registry.py             # Tool registry for agents and teams
 ├── skill.py                # Skills execution engine
+├── team.py                 # Multi-agent team orchestration
 ├── static/                  # Web frontend assets
 │   ├── index.html          # Main HTML page
 │   └── app.js              # Frontend JavaScript
 ├── agents/                 # Agent YAML definitions
 ├── flows/                  # Flow YAML definitions
 ├── prompts/                # Prompt YAML definitions
-├── skills/                 # Skill implementations
+├── skills/                 # Skill implementations and specs
 └── teams/                  # Team YAML definitions
 ```
 
@@ -932,9 +986,3 @@ pytest tests/test_external_llm.py -m external -v
 ```
 
 External tests are skipped by default and require valid API keys to run.
-
----
-
-## License
-
-This project is released under the CC0 1.0 Universal (CC0 1.0) Public Domain Dedication. See the LICENSE file for details.
